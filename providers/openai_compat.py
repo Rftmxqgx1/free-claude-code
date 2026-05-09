@@ -76,34 +76,40 @@ class OpenAIChatTransport(BaseProvider):
             rate_window=config.rate_window,
             max_concurrency=config.max_concurrency,
         )
+        self._timeout = httpx.Timeout(
+            config.http_read_timeout,
+            connect=config.http_connect_timeout,
+            read=config.http_read_timeout,
+            write=config.http_write_timeout,
+        )
+        self._clients: list[AsyncOpenAI] = [
+            self._build_client(key) for key in self._api_keys
+        ]
+        self._client_index = 0
+
+    @property
+    def _client(self) -> AsyncOpenAI:
+        """Return the current active OpenAI client."""
+        return self._clients[self._client_index]
+
+    def _build_client(self, api_key: str) -> AsyncOpenAI:
         http_client = None
-        if config.proxy:
+        if self._config.proxy:
             http_client = httpx.AsyncClient(
-                proxy=config.proxy,
-                timeout=httpx.Timeout(
-                    config.http_read_timeout,
-                    connect=config.http_connect_timeout,
-                    read=config.http_read_timeout,
-                    write=config.http_write_timeout,
-                ),
+                proxy=self._config.proxy,
+                timeout=self._timeout,
             )
-        self._client = AsyncOpenAI(
-            api_key=self._api_key,
+        return AsyncOpenAI(
+            api_key=api_key,
             base_url=self._base_url,
             max_retries=0,
-            timeout=httpx.Timeout(
-                config.http_read_timeout,
-                connect=config.http_connect_timeout,
-                read=config.http_read_timeout,
-                write=config.http_write_timeout,
-            ),
+            timeout=self._timeout,
             http_client=http_client,
         )
 
     async def cleanup(self) -> None:
         """Release HTTP client resources."""
-        client = getattr(self, "_client", None)
-        if client is not None:
+        for client in getattr(self, "_clients", ()):
             await client.aclose()
 
     @abstractmethod
@@ -124,20 +130,46 @@ class OpenAIChatTransport(BaseProvider):
 
     async def _create_stream(self, body: dict) -> tuple[Any, dict]:
         """Create a streaming chat completion, optionally retrying once."""
-        try:
-            stream = await self._global_rate_limiter.execute_with_retry(
-                self._client.chat.completions.create, **body, stream=True
-            )
-            return stream, body
-        except Exception as error:
-            retry_body = self._get_retry_request_body(error, body)
-            if retry_body is None:
-                raise
+        last_error: Exception | None = None
+        num_clients = len(self._clients)
 
-            stream = await self._global_rate_limiter.execute_with_retry(
-                self._client.chat.completions.create, **retry_body, stream=True
-            )
-            return stream, retry_body
+        # Proactively move to next client for load balancing
+        self._client_index = (self._client_index + 1) % num_clients
+
+        for attempt in range(num_clients):
+            key_index = (self._client_index + attempt) % num_clients
+            client = self._clients[key_index]
+            try:
+                stream = await self._global_rate_limiter.execute_with_retry(
+                    client.chat.completions.create,
+                    **body,
+                    stream=True,
+                    block_on_429=False,
+                )
+                # Successful attempt, update index to stay here for retries in this request
+                self._client_index = key_index
+                return stream, body
+            except Exception as error:
+                retry_body = self._get_retry_request_body(error, body)
+                if retry_body is not None:
+                    stream = await self._global_rate_limiter.execute_with_retry(
+                        client.chat.completions.create,
+                        **retry_body,
+                        stream=True,
+                        block_on_429=False,
+                    )
+                    self._client_index = key_index
+                    return stream, retry_body
+                last_error = error
+                if attempt >= num_clients - 1 or not self._should_failover_key(error):
+                    raise
+                logger.warning(
+                    "{}_STREAM: rotating API key after {}",
+                    self._provider_name,
+                    type(error).__name__,
+                )
+        assert last_error is not None
+        raise last_error
 
     def _emit_tool_arg_delta(
         self, sse: SSEBuilder, tc_index: int, args: str

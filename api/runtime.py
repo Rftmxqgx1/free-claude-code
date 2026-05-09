@@ -82,6 +82,13 @@ class AppRuntime:
 
     async def startup(self) -> None:
         logger.info("Starting Claude Code Proxy...")
+
+        from api.preflight import perform_preflight_checks
+
+        if not perform_preflight_checks(self.settings):
+            logger.error("Pre-flight checks failed. Aborting startup.")
+            raise RuntimeWarning("Pre-flight checks failed")
+
         self._provider_registry = ProviderRegistry()
         self.app.state.provider_registry = self._provider_registry
         warn_if_process_auth_token(self.settings)

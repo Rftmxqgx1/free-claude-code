@@ -153,7 +153,7 @@ class GlobalRateLimiter:
         """
         await self._proactive_limiter.acquire()
 
-    def set_blocked(self, seconds: float = 60) -> None:
+    def set_blocked(self, seconds: float = 20) -> None:
         """
         Set global block for specified seconds (reactive).
 
@@ -197,16 +197,14 @@ class GlobalRateLimiter:
         self,
         fn: Callable[..., Any],
         *args: Any,
-        max_retries: int = 3,
+        max_retries: int = 1,
         base_delay: float = 2.0,
         max_delay: float = 60.0,
         jitter: float = 1.0,
+        block_on_429: bool = True,
         **kwargs: Any,
     ) -> Any:
         """Execute an async callable with rate limiting and retry on 429.
-
-        Waits for the proactive limiter before each attempt. On 429, applies
-        exponential backoff with jitter before retrying.
 
         Args:
             fn: Async callable to execute.
@@ -214,6 +212,9 @@ class GlobalRateLimiter:
             base_delay: Base delay in seconds for exponential backoff.
             max_delay: Maximum delay cap in seconds.
             jitter: Maximum random jitter in seconds added to each delay.
+            block_on_429: When False, raises immediately on 429 without setting
+                the global block. Use this when an outer key-rotation loop handles
+                failover so a single key's 429 doesn't freeze all other keys.
 
         Returns:
             The result of the callable.
@@ -230,10 +231,13 @@ class GlobalRateLimiter:
                 return await fn(*args, **kwargs)
             except openai.RateLimitError as e:
                 last_exc = e
+                if not block_on_429:
+                    raise
                 if attempt >= max_retries:
                     logger.warning(
                         f"Rate limit retry exhausted after {max_retries} retries"
                     )
+                    self.set_blocked(base_delay * 2)
                     break
 
                 delay = min(base_delay * (2**attempt), max_delay)
@@ -248,13 +252,25 @@ class GlobalRateLimiter:
                 if e.response.status_code != 429:
                     raise
                 last_exc = e
+                if not block_on_429:
+                    raise
+                # Honour Retry-After header when present
+                retry_after = e.response.headers.get("retry-after")
+                server_delay = float(retry_after) if retry_after else None
+
                 if attempt >= max_retries:
                     logger.warning(
                         f"HTTP 429 retry exhausted after {max_retries} retries"
                     )
+                    # Block only for the server-specified cooldown, not the full window
+                    self.set_blocked(server_delay if server_delay else base_delay * 2)
                     break
 
-                delay = min(base_delay * (2**attempt), max_delay)
+                delay = (
+                    server_delay
+                    if server_delay
+                    else min(base_delay * (2**attempt), max_delay)
+                )
                 delay += random.uniform(0, jitter)
                 logger.warning(
                     f"HTTP 429 from upstream, attempt {attempt + 1}/{max_retries + 1}. "

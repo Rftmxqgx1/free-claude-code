@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .constants import HTTP_CONNECT_TIMEOUT_DEFAULT
+from .model_aliases import resolve_model_alias
 from .nim import NimSettings
 from .provider_ids import SUPPORTED_PROVIDER_IDS
 
@@ -97,9 +98,41 @@ class Settings(BaseSettings):
 
     # ==================== OpenRouter Config ====================
     open_router_api_key: str = Field(default="", validation_alias="OPENROUTER_API_KEY")
+    open_router_api_keys: str = Field(
+        default="", validation_alias="OPENROUTER_API_KEYS"
+    )
+    open_router_base_url: str = Field(
+        default="https://openrouter.ai/api/v1",
+        validation_alias="OPENROUTER_BASE_URL",
+    )
 
     # ==================== DeepSeek Config ====================
     deepseek_api_key: str = Field(default="", validation_alias="DEEPSEEK_API_KEY")
+
+    # ==================== xAI / Grok Config ====================
+    xai_api_key: str = Field(default="", validation_alias="XAI_API_KEY")
+    xai_api_keys: str = Field(default="", validation_alias="XAI_API_KEYS")
+    xai_base_url: str = Field(
+        default="https://api.x.ai/v1", validation_alias="XAI_BASE_URL"
+    )
+
+    # ==================== Groq Config ====================
+    groq_api_key: str = Field(default="", validation_alias="GROQ_API_KEY")
+    groq_api_keys: str = Field(default="", validation_alias="GROQ_API_KEYS")
+    groq_base_url: str = Field(
+        default="https://api.groq.com/openai/v1",
+        validation_alias="GROQ_BASE_URL",
+    )
+
+    # ==================== Hugging Face Config ====================
+    huggingface_api_key: str = Field(default="", validation_alias="HUGGINGFACE_API_KEY")
+    huggingface_api_keys: str = Field(
+        default="", validation_alias="HUGGINGFACE_API_KEYS"
+    )
+    huggingface_base_url: str = Field(
+        default="https://router.huggingface.co/v1",
+        validation_alias="HUGGINGFACE_BASE_URL",
+    )
 
     # ==================== Messaging Platform Selection ====================
     # Valid: "telegram" | "discord" | "none"
@@ -115,6 +148,11 @@ class Settings(BaseSettings):
 
     # ==================== NVIDIA NIM Config ====================
     nvidia_nim_api_key: str = ""
+    nvidia_nim_api_keys: str = Field(default="", validation_alias="NVIDIA_NIM_API_KEYS")
+    nvidia_nim_base_url: str = Field(
+        default="https://integrate.api.nvidia.com/v1",
+        validation_alias="NVIDIA_NIM_BASE_URL",
+    )
 
     # ==================== LM Studio Config ====================
     lm_studio_base_url: str = Field(
@@ -139,6 +177,10 @@ class Settings(BaseSettings):
     # Format: provider_type/model/name
     model: str = "nvidia_nim/z-ai/glm4.7"
 
+    # Pool of (model, api_key) pairs for round-robin rotation
+    # Format: provider/model|api_key,provider/model|api_key
+    model_pool: str = Field(default="", validation_alias="MODEL_POOL")
+
     # Per-model overrides (optional, falls back to MODEL)
     # Each can use a different provider
     model_opus: str | None = Field(default=None, validation_alias="MODEL_OPUS")
@@ -148,6 +190,9 @@ class Settings(BaseSettings):
     # ==================== Per-Provider Proxy ====================
     nvidia_nim_proxy: str = Field(default="", validation_alias="NVIDIA_NIM_PROXY")
     open_router_proxy: str = Field(default="", validation_alias="OPENROUTER_PROXY")
+    xai_proxy: str = Field(default="", validation_alias="XAI_PROXY")
+    groq_proxy: str = Field(default="", validation_alias="GROQ_PROXY")
+    huggingface_proxy: str = Field(default="", validation_alias="HUGGINGFACE_PROXY")
     lmstudio_proxy: str = Field(default="", validation_alias="LMSTUDIO_PROXY")
     llamacpp_proxy: str = Field(default="", validation_alias="LLAMACPP_PROXY")
 
@@ -182,6 +227,12 @@ class Settings(BaseSettings):
     http_connect_timeout: float = Field(
         default=HTTP_CONNECT_TIMEOUT_DEFAULT,
         validation_alias="HTTP_CONNECT_TIMEOUT",
+    )
+    model_catalog_auto_refresh: bool = Field(
+        default=True, validation_alias="MODEL_CATALOG_AUTO_REFRESH"
+    )
+    model_catalog_max_age_hours: int = Field(
+        default=24, validation_alias="MODEL_CATALOG_MAX_AGE_HOURS"
     )
 
     # ==================== Fast Prefix Detection ====================
@@ -417,6 +468,20 @@ class Settings(BaseSettings):
         return bool(os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
     @property
+    def huggingface_auth_token(self) -> str:
+        """Return the Hugging Face token, falling back to ``HF_TOKEN``."""
+        token = self.huggingface_api_key.strip()
+        if token:
+            return token
+        return self.hf_token.strip()
+
+    def _resolve_provider_model_ref(self, provider_model_ref: str) -> str:
+        provider_id = Settings.parse_provider_type(provider_model_ref)
+        provider_model = Settings.parse_model_name(provider_model_ref)
+        resolved_model = resolve_model_alias(provider_id, provider_model, self)
+        return f"{provider_id}/{resolved_model}"
+
+    @property
     def provider_type(self) -> str:
         """Extract provider type from the default model string."""
         return Settings.parse_provider_type(self.model)
@@ -424,7 +489,7 @@ class Settings(BaseSettings):
     @property
     def model_name(self) -> str:
         """Extract the actual model name from the default model string."""
-        return Settings.parse_model_name(self.model)
+        return Settings.parse_model_name(self._resolve_provider_model_ref(self.model))
 
     def resolve_model(self, claude_model_name: str) -> str:
         """Resolve a Claude model name to the configured provider/model string.
@@ -434,12 +499,12 @@ class Settings(BaseSettings):
         """
         name_lower = claude_model_name.lower()
         if "opus" in name_lower and self.model_opus is not None:
-            return self.model_opus
+            return self._resolve_provider_model_ref(self.model_opus)
         if "haiku" in name_lower and self.model_haiku is not None:
-            return self.model_haiku
+            return self._resolve_provider_model_ref(self.model_haiku)
         if "sonnet" in name_lower and self.model_sonnet is not None:
-            return self.model_sonnet
-        return self.model
+            return self._resolve_provider_model_ref(self.model_sonnet)
+        return self._resolve_provider_model_ref(self.model)
 
     def resolve_thinking(self, claude_model_name: str) -> bool:
         """Resolve whether thinking is enabled for an incoming Claude model name."""
@@ -459,6 +524,21 @@ class Settings(BaseSettings):
             for part in self.web_fetch_allowed_schemes.split(",")
             if part.strip()
         )
+
+    @property
+    def parsed_model_pool(self) -> list[tuple[str, str]]:
+        """Return a list of (model_ref, api_key) from the MODEL_POOL string."""
+        if not self.model_pool:
+            return []
+        pool = []
+        for pair in self.model_pool.replace("\n", ",").split(","):
+            pair = pair.strip()
+            if not pair:
+                continue
+            if "|" in pair:
+                model, key = pair.split("|", 1)
+                pool.append((model.strip(), key.strip()))
+        return pool
 
     @staticmethod
     def parse_provider_type(model_string: str) -> str:

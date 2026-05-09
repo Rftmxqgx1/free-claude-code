@@ -18,6 +18,9 @@ DEEPSEEK_ANTHROPIC_DEFAULT_BASE = "https://api.deepseek.com/anthropic"
 # Historical export name: DeepSeek upstream is the native Anthropic path above.
 DEEPSEEK_DEFAULT_BASE = DEEPSEEK_ANTHROPIC_DEFAULT_BASE
 OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
+GROQ_DEFAULT_BASE = "https://api.groq.com/openai/v1"
+GROK_DEFAULT_BASE = "https://api.x.ai/v1"
+HUGGINGFACE_DEFAULT_BASE = "https://router.huggingface.co/v1"
 LMSTUDIO_DEFAULT_BASE = "http://localhost:1234/v1"
 LLAMACPP_DEFAULT_BASE = "http://localhost:8080/v1"
 OLLAMA_DEFAULT_BASE = "http://localhost:11434"
@@ -59,6 +62,39 @@ PROVIDER_CATALOG: dict[str, ProviderDescriptor] = {
         default_base_url=OPENROUTER_DEFAULT_BASE,
         proxy_attr="open_router_proxy",
         capabilities=("chat", "streaming", "tools", "thinking", "native_anthropic"),
+    ),
+    "grok": ProviderDescriptor(
+        provider_id="grok",
+        transport_type="openai_chat",
+        credential_env="XAI_API_KEY",
+        credential_url="https://console.x.ai",
+        credential_attr="xai_api_key",
+        default_base_url=GROK_DEFAULT_BASE,
+        base_url_attr="xai_base_url",
+        proxy_attr="xai_proxy",
+        capabilities=("chat", "streaming", "tools", "thinking", "responses_api"),
+    ),
+    "groq": ProviderDescriptor(
+        provider_id="groq",
+        transport_type="openai_chat",
+        credential_env="GROQ_API_KEY",
+        credential_url="https://console.groq.com/keys",
+        credential_attr="groq_api_key",
+        default_base_url=GROQ_DEFAULT_BASE,
+        base_url_attr="groq_base_url",
+        proxy_attr="groq_proxy",
+        capabilities=("chat", "streaming", "tools", "thinking", "openai_compat"),
+    ),
+    "huggingface": ProviderDescriptor(
+        provider_id="huggingface",
+        transport_type="openai_chat",
+        credential_env="HUGGINGFACE_API_KEY",
+        credential_url="https://huggingface.co/settings/tokens",
+        credential_attr="huggingface_auth_token",
+        default_base_url=HUGGINGFACE_DEFAULT_BASE,
+        base_url_attr="huggingface_base_url",
+        proxy_attr="huggingface_proxy",
+        capabilities=("chat", "streaming", "tools", "thinking", "free_tier"),
     ),
     "deepseek": ProviderDescriptor(
         provider_id="deepseek",

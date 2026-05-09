@@ -87,11 +87,12 @@ async def test_cleanup_provider():
 
         provider = get_provider()
         assert isinstance(provider, NvidiaNimProvider)
-        provider._client = AsyncMock()
+        mock_client = AsyncMock()
+        provider._clients = [mock_client]
 
         await cleanup_provider()
 
-        provider._client.aclose.assert_called_once()
+        mock_client.aclose.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -100,7 +101,10 @@ async def test_cleanup_provider_no_client():
         mock_settings.return_value = _make_mock_settings()
 
         provider = get_provider()
-        if hasattr(provider, "_client"):
+        # _client is now a property backed by _clients list; clear it instead
+        if hasattr(provider, "_clients"):
+            provider._clients = []
+        elif hasattr(provider, "_client"):
             del provider._client
 
         await cleanup_provider()
@@ -342,8 +346,9 @@ async def test_cleanup_provider_aclose_raises():
 
         provider = get_provider()
         assert isinstance(provider, NvidiaNimProvider)
-        provider._client = AsyncMock()
-        provider._client.aclose = AsyncMock(side_effect=RuntimeError("cleanup failed"))
+        mock_client = AsyncMock()
+        mock_client.aclose = AsyncMock(side_effect=RuntimeError("cleanup failed"))
+        provider._clients = [mock_client]
 
         # Should propagate the error
         with pytest.raises(RuntimeError, match="cleanup failed"):
@@ -405,12 +410,12 @@ async def test_cleanup_provider_cleans_all():
         assert isinstance(nim, NvidiaNimProvider)
         assert isinstance(lmstudio, LMStudioProvider)
 
-        nim._client = AsyncMock()
+        nim._clients = [AsyncMock()]
         lmstudio._client = AsyncMock()
 
         await cleanup_provider()
 
-        nim._client.aclose.assert_called_once()
+        nim._clients[0].aclose.assert_called_once()
         lmstudio._client.aclose.assert_called_once()
 
 

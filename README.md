@@ -12,7 +12,7 @@ Use Claude Code CLI, VS Code, JetBrains ACP, or chat bots through your own Anthr
 [![Code style: Ruff](https://img.shields.io/badge/code%20formatting-ruff-f5a623.svg?style=for-the-badge)](https://github.com/astral-sh/ruff)
 [![Logging: Loguru](https://img.shields.io/badge/logging-loguru-4ecdc4.svg?style=for-the-badge)](https://github.com/Delgan/loguru)
 
-Free Claude Code routes Anthropic Messages API traffic from Claude Code to NVIDIA NIM, OpenRouter, DeepSeek, LM Studio, llama.cpp, or Ollama. It keeps Claude Code's client-side protocol stable while letting you choose free, paid, or local models.
+Free Claude Code routes Anthropic Messages API traffic from Claude Code to NVIDIA NIM, OpenRouter, xAI Grok, Hugging Face Inference Providers, DeepSeek, LM Studio, llama.cpp, or Ollama. It keeps Claude Code's client-side protocol stable while letting you choose free, paid, or local models.
 
 [Quick Start](#quick-start) · [Providers](#choose-a-provider) · [Clients](#connect-claude-code) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
@@ -25,7 +25,7 @@ Free Claude Code routes Anthropic Messages API traffic from Claude Code to NVIDI
 ## What You Get
 
 - Drop-in proxy for Claude Code's Anthropic API calls.
-- Six provider backends: NVIDIA NIM, OpenRouter, DeepSeek, LM Studio, llama.cpp, and Ollama.
+- Eight provider backends: NVIDIA NIM, OpenRouter, xAI Grok, Hugging Face, DeepSeek, LM Studio, llama.cpp, and Ollama.
 - Per-model routing: send Opus, Sonnet, Haiku, and fallback traffic to different providers.
 - Streaming, tool use, reasoning/thinking block handling, and local request optimizations.
 - Optional Discord or Telegram bot wrapper for remote coding sessions.
@@ -67,12 +67,22 @@ PowerShell uses:
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and choose one provider. For the default NVIDIA NIM path:
+Edit `.env` and choose one provider. The easiest default is alias-based OpenRouter routing:
 
 ```dotenv
-NVIDIA_NIM_API_KEY="nvapi-your-key"
-MODEL="nvidia_nim/z-ai/glm4.7"
+OPENROUTER_API_KEY="sk-or-your-key"
+MODEL="open_router/@coding_free"
 ANTHROPIC_AUTH_TOKEN="freecc"
+```
+
+Provider aliases are refreshed from provider catalogs when possible. Examples:
+
+```dotenv
+MODEL="open_router/@coding_free"
+MODEL="nvidia_nim/@coding_free"
+MODEL="huggingface/@coding_free"
+MODEL="grok/@fast"
+MODEL="ollama/@coding_local"
 ```
 
 Use any local secret for `ANTHROPIC_AUTH_TOKEN`; Claude Code will send the same value back to this proxy. Leave it empty only for local/private testing.
@@ -123,6 +133,8 @@ provider_id/model/name
 | --- | --- | --- | --- | --- |
 | NVIDIA NIM | `nvidia_nim/...` | OpenAI chat translation | `NVIDIA_NIM_API_KEY` | `https://integrate.api.nvidia.com/v1` |
 | OpenRouter | `open_router/...` | Anthropic Messages | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` |
+| xAI Grok | `grok/...` | OpenAI chat translation | `XAI_API_KEY` | `https://api.x.ai/v1` |
+| Hugging Face | `huggingface/...` | OpenAI chat translation | `HUGGINGFACE_API_KEY` or `HF_TOKEN` | `https://router.huggingface.co/v1` |
 | DeepSeek | `deepseek/...` | Anthropic Messages | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/anthropic` |
 | LM Studio | `lmstudio/...` | Anthropic Messages | none | `http://localhost:1234/v1` |
 | llama.cpp | `llamacpp/...` | Anthropic Messages | none | `http://localhost:8080/v1` |
@@ -160,6 +172,34 @@ MODEL="open_router/stepfun/step-3.5-flash:free"
 ```
 
 Browse [all models](https://openrouter.ai/models) or [free models](https://openrouter.ai/collections/free-models).
+
+</details>
+
+<details>
+<summary><b>xAI Grok</b></summary>
+
+Get a key at [console.x.ai](https://console.x.ai).
+
+```dotenv
+XAI_API_KEY="your-xai-key"
+MODEL="grok/@fast"
+```
+
+Examples include `grok/@fast`, `grok/@reasoning`, and `grok/@coding`.
+
+</details>
+
+<details>
+<summary><b>Hugging Face</b></summary>
+
+Get a token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
+
+```dotenv
+HUGGINGFACE_API_KEY="hf_your_token"
+MODEL="huggingface/@coding_free"
+```
+
+Examples include `huggingface/@coding_free`, `huggingface/@general_free`, and `huggingface/@reasoning_free`.
 
 </details>
 

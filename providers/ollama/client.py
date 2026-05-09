@@ -16,9 +16,13 @@ class OllamaProvider(AnthropicMessagesTransport):
             provider_name="OLLAMA",
             default_base_url=OLLAMA_DEFAULT_BASE,
         )
-        self._api_key = config.api_key or "ollama"
+        # Ensure a non-empty key is always present (Ollama accepts any value).
+        if not any(k.strip() for k in self._api_keys):
+            self._api_keys = ("ollama",)
 
-    async def _send_stream_request(self, body: dict) -> httpx.Response:
+    async def _send_stream_request(
+        self, body: dict, *, api_key: str | None = None
+    ) -> httpx.Response:
         """Create a streaming native Anthropic messages response."""
         request = self._client.build_request(
             "POST",

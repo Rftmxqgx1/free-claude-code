@@ -31,6 +31,24 @@ def _create_open_router(config: ProviderConfig, _settings: Settings) -> BaseProv
     return OpenRouterProvider(config)
 
 
+def _create_grok(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.grok import GrokProvider
+
+    return GrokProvider(config)
+
+
+def _create_groq(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.groq import GroqProvider
+
+    return GroqProvider(config)
+
+
+def _create_huggingface(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.huggingface import HuggingFaceProvider
+
+    return HuggingFaceProvider(config)
+
+
 def _create_deepseek(config: ProviderConfig, _settings: Settings) -> BaseProvider:
     from providers.deepseek import DeepSeekProvider
 
@@ -58,6 +76,9 @@ def _create_ollama(config: ProviderConfig, _settings: Settings) -> BaseProvider:
 PROVIDER_FACTORIES: dict[str, ProviderFactory] = {
     "nvidia_nim": _create_nvidia_nim,
     "open_router": _create_open_router,
+    "grok": _create_grok,
+    "groq": _create_groq,
+    "huggingface": _create_huggingface,
     "deepseek": _create_deepseek,
     "lmstudio": _create_lmstudio,
     "llamacpp": _create_llamacpp,
@@ -85,8 +106,37 @@ def _credential_for(descriptor: ProviderDescriptor, settings: Settings) -> str:
     if descriptor.static_credential is not None:
         return descriptor.static_credential
     if descriptor.credential_attr:
+        if descriptor.provider_id == "huggingface":
+            token = getattr(settings, "huggingface_auth_token", "")
+            if isinstance(token, str) and token.strip():
+                return token
         return _string_attr(settings, descriptor.credential_attr)
     return ""
+
+
+def _split_credential_list(raw: str) -> tuple[str, ...]:
+    normalized = raw.replace("\r", "\n").replace(",", "\n")
+    return tuple(part.strip() for part in normalized.split("\n") if part.strip())
+
+
+def _credential_list_for(
+    descriptor: ProviderDescriptor, settings: Settings
+) -> tuple[str, ...]:
+    if descriptor.static_credential is not None:
+        return (descriptor.static_credential,)
+    plural_attr = (
+        f"{descriptor.credential_attr}s" if descriptor.credential_attr is not None else None
+    )
+    if plural_attr is not None:
+        raw_values = _string_attr(settings, plural_attr)
+        if raw_values.strip():
+            return _split_credential_list(raw_values)
+    if descriptor.provider_id == "huggingface":
+        token = getattr(settings, "huggingface_auth_token", "")
+        if isinstance(token, str) and token.strip():
+            return (token,)
+    single = _credential_for(descriptor, settings)
+    return (single,) if single else ()
 
 
 def _require_credential(descriptor: ProviderDescriptor, credential: str) -> None:
@@ -103,7 +153,8 @@ def _require_credential(descriptor: ProviderDescriptor, credential: str) -> None
 def build_provider_config(
     descriptor: ProviderDescriptor, settings: Settings
 ) -> ProviderConfig:
-    credential = _credential_for(descriptor, settings)
+    credentials = _credential_list_for(descriptor, settings)
+    credential = credentials[0] if credentials else _credential_for(descriptor, settings)
     _require_credential(descriptor, credential)
     base_url = _string_attr(
         settings, descriptor.base_url_attr, descriptor.default_base_url or ""
@@ -111,6 +162,7 @@ def build_provider_config(
     proxy = _string_attr(settings, descriptor.proxy_attr)
     return ProviderConfig(
         api_key=credential,
+        api_keys=credentials,
         base_url=base_url or descriptor.default_base_url,
         rate_limit=settings.provider_rate_limit,
         rate_window=settings.provider_rate_window,

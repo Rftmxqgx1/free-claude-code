@@ -81,6 +81,21 @@ class TestSettings:
         settings = Settings()
         assert settings.lm_studio_base_url == "http://custom:5678/v1"
 
+    def test_huggingface_token_falls_back_to_hf_token(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setenv("HF_TOKEN", "hf_token_value")
+        monkeypatch.delenv("HUGGINGFACE_API_KEY", raising=False)
+        settings = Settings()
+        assert settings.huggingface_auth_token == "hf_token_value"
+
+    def test_openrouter_api_keys_string_loads(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setenv("OPENROUTER_API_KEYS", "key-one\nkey-two")
+        settings = Settings()
+        assert settings.open_router_api_keys == "key-one\nkey-two"
+
     def test_ollama_base_url_defaults_to_root(self, monkeypatch):
         """OLLAMA_BASE_URL defaults to the Anthropic-compatible Ollama root URL."""
         from config.settings import Settings
@@ -507,6 +522,17 @@ class TestPerModelMapping:
                 "open_router/anthropic/claude-3-haiku",
             ),
             ({"MODEL": "deepseek/deepseek-chat"}, "deepseek/deepseek-chat", None),
+            (
+                {"MODEL": "grok/grok-4-1-fast-non-reasoning"},
+                "grok/grok-4-1-fast-non-reasoning",
+                None,
+            ),
+            ({"MODEL": "groq/openai/gpt-oss-120b"}, "groq/openai/gpt-oss-120b", None),
+            (
+                {"MODEL": "huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct:fastest"},
+                "huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct:fastest",
+                None,
+            ),
             ({"MODEL": "lmstudio/qwen2.5-7b"}, "lmstudio/qwen2.5-7b", None),
             ({"MODEL": "llamacpp/local-model"}, "llamacpp/local-model", None),
             ({"MODEL": "ollama/llama3.1"}, "ollama/llama3.1", None),
@@ -644,6 +670,16 @@ class TestPerModelMapping:
         assert Settings.parse_provider_type("nvidia_nim/meta/llama") == "nvidia_nim"
         assert Settings.parse_provider_type("open_router/deepseek/r1") == "open_router"
         assert Settings.parse_provider_type("deepseek/deepseek-chat") == "deepseek"
+        assert (
+            Settings.parse_provider_type("grok/grok-4-1-fast-non-reasoning") == "grok"
+        )
+        assert Settings.parse_provider_type("groq/openai/gpt-oss-120b") == "groq"
+        assert (
+            Settings.parse_provider_type(
+                "huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct:fastest"
+            )
+            == "huggingface"
+        )
         assert Settings.parse_provider_type("lmstudio/qwen") == "lmstudio"
         assert Settings.parse_provider_type("llamacpp/model") == "llamacpp"
         assert Settings.parse_provider_type("ollama/llama3.1") == "ollama"
@@ -654,6 +690,30 @@ class TestPerModelMapping:
 
         assert Settings.parse_model_name("nvidia_nim/meta/llama") == "meta/llama"
         assert Settings.parse_model_name("deepseek/deepseek-chat") == "deepseek-chat"
+        assert (
+            Settings.parse_model_name("grok/grok-4-1-fast-non-reasoning")
+            == "grok-4-1-fast-non-reasoning"
+        )
+        assert (
+            Settings.parse_model_name("groq/openai/gpt-oss-120b")
+            == "openai/gpt-oss-120b"
+        )
+        assert (
+            Settings.parse_model_name(
+                "huggingface/Qwen/Qwen3-Coder-480B-A35B-Instruct:fastest"
+            )
+            == "Qwen/Qwen3-Coder-480B-A35B-Instruct:fastest"
+        )
         assert Settings.parse_model_name("lmstudio/qwen") == "qwen"
         assert Settings.parse_model_name("llamacpp/model") == "model"
         assert Settings.parse_model_name("ollama/llama3.1") == "llama3.1"
+
+    def test_model_alias_resolution_uses_builtin_aliases(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setenv("MODEL", "open_router/@coding_free")
+        monkeypatch.setenv("MODEL_CATALOG_AUTO_REFRESH", "false")
+        settings = Settings()
+        assert settings.resolve_model("claude-sonnet-4-20250514") == (
+            "open_router/qwen/qwen3-coder:free"
+        )

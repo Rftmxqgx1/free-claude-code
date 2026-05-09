@@ -56,7 +56,7 @@ class TestMapError:
             result = map_error(exc)
             assert isinstance(result, RateLimitError)
             assert result.status_code == 429
-            mock_instance.set_blocked.assert_called_once_with(60)
+            mock_instance.set_blocked.assert_called_once_with(20)
 
     def test_bad_request_error(self):
         """openai.BadRequestError -> InvalidRequestError."""

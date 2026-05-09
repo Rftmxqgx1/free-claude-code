@@ -137,7 +137,26 @@ class ClaudeProxyService:
                 return optimized
             logger.debug("No optimization matched, routing to provider")
 
-            provider = self._provider_getter(routed.resolved.provider_id)
+            if routed.resolved.api_key:
+                from providers.registry import (
+                    PROVIDER_DESCRIPTORS,
+                    PROVIDER_FACTORIES,
+                    build_provider_config,
+                )
+
+                descriptor = PROVIDER_DESCRIPTORS[routed.resolved.provider_id]
+                config = build_provider_config(descriptor, self._settings)
+                config = config.model_copy(
+                    update={
+                        "api_key": routed.resolved.api_key,
+                        "api_keys": (routed.resolved.api_key,),
+                    }
+                )
+                factory = PROVIDER_FACTORIES[routed.resolved.provider_id]
+                provider = factory(config, self._settings)
+            else:
+                provider = self._provider_getter(routed.resolved.provider_id)
+
             provider.preflight_stream(
                 routed.request,
                 thinking_enabled=routed.resolved.thinking_enabled,
@@ -158,14 +177,26 @@ class ClaudeProxyService:
             input_tokens = self._token_counter(
                 routed.request.messages, routed.request.system, routed.request.tools
             )
-            return anthropic_sse_streaming_response(
-                provider.stream_response(
-                    routed.request,
-                    input_tokens=input_tokens,
-                    request_id=request_id,
-                    thinking_enabled=routed.resolved.thinking_enabled,
-                ),
+
+            stream = provider.stream_response(
+                routed.request,
+                input_tokens=input_tokens,
+                request_id=request_id,
+                thinking_enabled=routed.resolved.thinking_enabled,
             )
+
+            if routed.resolved.api_key:
+                # Pool path: wrap to ensure per-request provider is cleaned up.
+                async def _stream_with_cleanup():
+                    try:
+                        async for chunk in stream:
+                            yield chunk
+                    finally:
+                        await provider.cleanup()
+
+                return anthropic_sse_streaming_response(_stream_with_cleanup())
+
+            return anthropic_sse_streaming_response(stream)
 
         except ProviderError:
             raise

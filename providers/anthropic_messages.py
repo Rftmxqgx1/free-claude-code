@@ -45,7 +45,7 @@ class AnthropicMessagesTransport(BaseProvider):
     ):
         super().__init__(config)
         self._provider_name = provider_name
-        self._api_key = config.api_key
+        self._api_key_index = 0
         self._base_url = (config.base_url or default_base_url).rstrip("/")
         self._global_rate_limiter = GlobalRateLimiter.get_scoped_instance(
             provider_name.lower(),
@@ -64,13 +64,25 @@ class AnthropicMessagesTransport(BaseProvider):
             ),
         )
 
+    @property
+    def _api_key(self) -> str:
+        """Return the current active API key."""
+        return self._api_keys[self._api_key_index]
+
     async def cleanup(self) -> None:
         """Release HTTP client resources."""
         await self._client.aclose()
 
-    def _request_headers(self) -> dict[str, str]:
+    def _request_headers(self, api_key: str | None = None) -> dict[str, str]:
         """Return headers for the native messages request."""
         return {"Content-Type": "application/json"}
+
+    def _request_headers_for_key(self, api_key: str | None = None) -> dict[str, str]:
+        """Call ``_request_headers`` compatibly for subclasses with/without key arg."""
+        try:
+            return self._request_headers(api_key)
+        except TypeError:
+            return self._request_headers()
 
     def _build_request_body(
         self, request: Any, thinking_enabled: bool | None = None
@@ -83,13 +95,15 @@ class AnthropicMessagesTransport(BaseProvider):
             thinking_enabled=thinking_enabled,
         )
 
-    async def _send_stream_request(self, body: dict) -> httpx.Response:
+    async def _send_stream_request(
+        self, body: dict, *, api_key: str | None = None
+    ) -> httpx.Response:
         """Create a streaming messages response."""
         request = self._client.build_request(
             "POST",
             "/messages",
             json=body,
-            headers=self._request_headers(),
+            headers=self._request_headers_for_key(api_key),
         )
         return await self._client.send(request, stream=True)
 
@@ -301,9 +315,11 @@ class AnthropicMessagesTransport(BaseProvider):
         async with self._global_rate_limiter.concurrency_slot():
             try:
 
-                async def _validated_stream_send() -> httpx.Response:
+                async def _validated_stream_send(api_key: str) -> httpx.Response:
                     """Send request; raise inside retry loop on 429 so rate limiter can backoff."""
-                    send_response = await self._send_stream_request(body)
+                    send_response = await self._send_stream_request(
+                        body, api_key=api_key
+                    )
                     if send_response.status_code == 429:
                         await send_response.aclose()
                         send_response.raise_for_status()
@@ -315,9 +331,37 @@ class AnthropicMessagesTransport(BaseProvider):
                                 await send_response.aclose()
                     return send_response
 
-                response = await self._global_rate_limiter.execute_with_retry(
-                    _validated_stream_send
-                )
+                last_error: Exception | None = None
+                num_keys = len(self._api_keys)
+
+                # Proactively move to next key for load balancing
+                self._api_key_index = (self._api_key_index + 1) % num_keys
+
+                for attempt in range(num_keys):
+                    key_index = (self._api_key_index + attempt) % num_keys
+                    api_key = self._api_keys[key_index]
+                    try:
+                        response = await self._global_rate_limiter.execute_with_retry(
+                            _validated_stream_send, api_key, block_on_429=False
+                        )
+                        # Successful attempt, update index to stay here for retries in this request
+                        self._api_key_index = key_index
+                        break
+                    except Exception as error:
+                        last_error = error
+                        if attempt >= num_keys - 1 or not self._should_failover_key(
+                            error
+                        ):
+                            raise
+                        logger.warning(
+                            "{}_STREAM: rotating API key after {}{}",
+                            tag,
+                            type(error).__name__,
+                            req_tag,
+                        )
+                else:
+                    assert last_error is not None
+                    raise last_error
 
                 async for chunk in self._iter_stream_chunks(
                     response,

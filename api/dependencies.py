@@ -112,10 +112,6 @@ def require_api_key(
     if header.lower().startswith("bearer "):
         token = header.split(" ", 1)[1]
 
-    # Strip anything after the first colon to handle tokens with appended model names
-    if token and ":" in token:
-        token = token.split(":", 1)[0]
-
     if token != anthropic_auth_token:
         raise HTTPException(status_code=401, detail="Invalid API key")
 

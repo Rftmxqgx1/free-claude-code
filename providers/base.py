@@ -17,6 +17,7 @@ class ProviderConfig(BaseModel):
     """
 
     api_key: str
+    api_keys: tuple[str, ...] = ()
     base_url: str | None = None
     rate_limit: int | None = None
     rate_window: int = 60
@@ -35,6 +36,9 @@ class BaseProvider(ABC):
 
     def __init__(self, config: ProviderConfig):
         self._config = config
+        self._api_keys = tuple(key for key in config.api_keys if key.strip()) or (
+            config.api_key,
+        )
 
     def _is_thinking_enabled(
         self, request: Any, thinking_enabled: bool | None = None
@@ -100,6 +104,30 @@ class BaseProvider(ABC):
             type(error).__name__,
             status_code,
         )
+
+    def _should_failover_key(self, error: Exception) -> bool:
+        """Return whether another API key should be tried for this failure."""
+        response = getattr(error, "response", None)
+        status_code = getattr(response, "status_code", None)
+        direct_status = getattr(error, "status_code", None)
+        status = status_code if isinstance(status_code, int) else direct_status
+        if status in (401, 403, 429, 500, 502, 503, 504):
+            return True
+        error_name = type(error).__name__.lower()
+        return error_name in {
+            "authenticationerror",
+            "ratelimiterror",
+            "internalservererror",
+            "apiconnectionerror",
+            "apierror",
+            "connecterror",
+            "connecttimeout",
+            "readtimeout",
+            "writetimeout",
+            "pooltimeout",
+            "proxyerror",
+            "remoteprotocolerror",
+        }
 
     @abstractmethod
     async def cleanup(self) -> None:

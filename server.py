@@ -6,6 +6,10 @@ Run with: uv run uvicorn server:app --host 0.0.0.0 --port 8082 --timeout-gracefu
 """
 
 from api.app import create_app
+import sys
+from loguru import logger
+
+logger.info(f"PYTHONPATH: {sys.path}")
 
 app = create_app()
 

@@ -111,6 +111,12 @@ def configure_logging(
     logging.root.handlers = [intercept]
     logging.root.setLevel(logging.DEBUG)
 
+    # Explicitly hook uvicorn and fastapi loggers to ensure they don't bypass root
+    for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access", "fastapi"):
+        l = logging.getLogger(logger_name)
+        l.handlers = [intercept]
+        l.propagate = False
+
     third_party = (
         "httpx",
         "httpcore",

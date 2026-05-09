@@ -115,3 +115,14 @@ def test_model_router_logs_mapping(settings):
     assert "MODEL MAPPING" in args[0]
     assert args[1] == "claude-2.1"
     assert args[2] == "fallback-model"
+
+
+def test_model_router_resolves_builtin_alias(settings):
+    settings.model = "open_router/@coding_free"
+    settings.model_catalog_auto_refresh = False
+
+    resolved = ModelRouter(settings).resolve("claude-sonnet-4-20250514")
+
+    assert resolved.provider_id == "open_router"
+    assert resolved.provider_model == "qwen/qwen3-coder:free"
+    assert resolved.provider_model_ref == "open_router/qwen/qwen3-coder:free"

@@ -18,6 +18,7 @@ class ResolvedModel:
     provider_model: str
     provider_model_ref: str
     thinking_enabled: bool
+    api_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,8 +38,31 @@ class ModelRouter:
 
     def __init__(self, settings: Settings):
         self._settings = settings
+        self._pool_index = 0
+        self._pool = settings.parsed_model_pool
 
     def resolve(self, claude_model_name: str) -> ResolvedModel:
+        if self._pool:
+            model_ref, api_key = self._pool[self._pool_index]
+            self._pool_index = (self._pool_index + 1) % len(self._pool)
+            provider_id = Settings.parse_provider_type(model_ref)
+            provider_model = Settings.parse_model_name(model_ref)
+            thinking_enabled = self._settings.resolve_thinking(claude_model_name)
+            if provider_model != claude_model_name:
+                logger.debug(
+                    "MODEL MAPPING (POOL): '{}' -> '{}'",
+                    claude_model_name,
+                    provider_model,
+                )
+            return ResolvedModel(
+                original_model=claude_model_name,
+                provider_id=provider_id,
+                provider_model=provider_model,
+                provider_model_ref=model_ref,
+                thinking_enabled=thinking_enabled,
+                api_key=api_key,
+            )
+
         provider_model_ref = self._settings.resolve_model(claude_model_name)
         thinking_enabled = self._settings.resolve_thinking(claude_model_name)
         provider_id = Settings.parse_provider_type(provider_model_ref)
