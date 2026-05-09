@@ -86,6 +86,48 @@ async def create_message(
     return service.create_message(request_data)
 
 
+@router.post("/v1/chat/completions")
+async def create_chat_completion(
+    request: Request,
+    service: ClaudeProxyService = Depends(get_proxy_service),
+    _auth=Depends(require_api_key),
+):
+    """OpenAI-compatible chat completions entrypoint that translates a
+    standard OpenAI `chat.completions` body into a `MessagesRequest` and
+    routes it through the existing Claude pipeline. This supports both
+    streaming and non-streaming clients.
+    """
+    body = await request.json()
+    # Minimal, compatible mapping from OpenAI chat shape to MessagesRequest
+    msgs = []
+    for m in body.get("messages", []) or []:
+        role = m.get("role")
+        content = m.get("content")
+        # Coerce to simple text content; advanced block types are not supported
+        msgs.append({"role": role, "content": content or ""})
+
+    # Build a MessagesRequest-like dict and let Pydantic validate via the
+    # existing service entrypoint which expects a MessagesRequest instance.
+    from .models.anthropic import MessagesRequest
+
+    mapped = MessagesRequest(
+        model=body.get("model", ""),
+        messages=msgs,
+        max_tokens=body.get("max_tokens"),
+        temperature=body.get("temperature"),
+        top_p=body.get("top_p"),
+        stream=body.get("stream", True),
+    )
+
+    return service.create_message(mapped)
+
+
+@router.api_route("/v1/chat/completions", methods=["HEAD", "OPTIONS"])
+async def probe_chat_completions(_auth=Depends(require_api_key)):
+    """Respond to compatibility probes for OpenAI-style endpoints."""
+    return _probe_response("POST, HEAD, OPTIONS")
+
+
 @router.api_route("/v1/messages", methods=["HEAD", "OPTIONS"])
 async def probe_messages(_auth=Depends(require_api_key)):
     """Respond to Claude compatibility probes for the messages endpoint."""
